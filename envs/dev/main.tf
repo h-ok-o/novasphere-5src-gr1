@@ -21,7 +21,6 @@ locals {
 }
 
 module "web" {
-  # TODO(Julien): remplacer par le repo/tag du module web
   source = "git::https://github.com/h-ok-o/terraform-aws-ec2.git?ref=v1.0.1"
 
   environment           = var.environment
