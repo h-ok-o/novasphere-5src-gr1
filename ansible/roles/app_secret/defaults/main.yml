@@ -1,0 +1,4 @@
+---
+# Reprend l'ancien bootstrap.sh du module terraform-aws-ec2 (< v2.0.0).
+app_secret_parameter_path: "/novasphere/{{ web_environment }}/db_password"
+app_secret_conf_dir: /etc/novasphere
