@@ -1,6 +1,7 @@
 ---
-# Le secret est lu SUR l'instance avec son profil IAM : il ne transite
-# jamais par le poste ou le runner qui lance Ansible.
+# Le secret est lu sur l'instance avec son profil IAM. La valeur revient au
+# contrôleur (résultat enregistré) puis est copiée via la connexion SSM :
+# les tâches qui la manipulent sont en no_log.
 
 - name: Obtenir un jeton IMDSv2
   # checkov:skip=CKV2_ANSIBLE_1:IMDS (169.254.169.254) n'existe qu'en HTTP, local à l'instance
