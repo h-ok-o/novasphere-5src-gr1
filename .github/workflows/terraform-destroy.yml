@@ -5,7 +5,11 @@ on:
     paths: ["envs/**", "modules/**", ".github/workflows/**"]
   # Pas de cron nocturne : a 3 h, les identifiants du lab ont expire.
   # La detection de derive se lance a la main (workflow_dispatch) pendant une session.
-  workflow_dispatch:  
+  workflow_dispatch:
+
+# Moindre privilège pour le GITHUB_TOKEN (CKV2_GHA_1).
+permissions:
+  contents: read
 
 jobs:
   destroy:

@@ -3,6 +3,7 @@
 # jamais par le poste ou le runner qui lance Ansible.
 
 - name: Obtenir un jeton IMDSv2
+  # checkov:skip=CKV2_ANSIBLE_1:IMDS (169.254.169.254) n'existe qu'en HTTP, local à l'instance
   ansible.builtin.uri:
     url: http://169.254.169.254/latest/api/token
     method: PUT
@@ -13,6 +14,7 @@
   no_log: true
 
 - name: Lire la région de l'instance (IMDSv2)
+  # checkov:skip=CKV2_ANSIBLE_1:IMDS (169.254.169.254) n'existe qu'en HTTP, local à l'instance
   ansible.builtin.uri:
     url: http://169.254.169.254/latest/meta-data/placement/region
     headers:
