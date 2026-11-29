@@ -5,69 +5,17 @@
     name: nginx
     state: present
 
+- name: Create /var/www/html directory
+  ansible.builtin.file:
+    state: directory 
+    path: "/var/www/html"
+    mode: 0755
+
 - name: Deployer la page d'accueil
   ansible.builtin.template:
     src: index.html.j2
     dest: /var/www/html/index.html
     mode: "0644"
-
-- name: Create environment folder
-  become: false
-  vars:
-    ansible_connection: local
-  ansible.builtin.file:
-    state: directory 
-    path: "{{ playbook_dir }}/{{ web_environment }}"
-    mode: 0700
-  delegate_to: localhost
-
-- name: Generate private key
-  become: false
-  vars:
-    ansible_connection: local
-  ansible.builtin.shell:
-    cmd: openssl genpkey -algorithm RSA -out {{ playbook_dir }}/{{ web_environment }}/key.pem
-    creates: "{{ playbook_dir }}/{{ web_environment }}/key.pem"
-  delegate_to: localhost
-
-- name: Generate Certificate
-  become: false
-  vars:
-    ansible_connection: local
-  ansible.builtin.shell:
-    cmd: >
-      openssl req 
-      -new -x509 
-      -key {{ playbook_dir }}/{{ web_environment }}/key.pem 
-      -out {{ playbook_dir }}/{{ web_environment }}/cert.pem 
-      -days 365
-      -subj "/C=FR/ST=Ile-de-France/L=Paris/O=GRP1/OU=Community/CN={{ ansible_hostname | default("server-" + web_environment) }}/emailAddress=admin@gmail.com"
-    creates: "{{ playbook_dir }}/{{ web_environment }}/cert.pem"
-  delegate_to: localhost
-
-- name: Create Nginx SSL directory
-  ansible.builtin.file:
-    state: directory 
-    path: "/etc/nginx/ssl"
-    owner: root
-    group: root
-    mode: 0755
-
-- name: Copy Private Key and public key
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/{{ web_environment }}/{{ file_item.name }}"
-    mode: "{{ file_item.mode }}"
-    dest: "/etc/nginx/ssl/"
-    owner: root
-    group: root
-  loop: 
-    - name: cert.pem
-      mode: 644
-    - name: key.pem
-      mode: 600
-  loop_control:
-    loop_var: file_item
-    label: "{{ file_item.name }}"
 
 - name: Deployer la configuration du site
   ansible.builtin.template:

@@ -1,17 +1,8 @@
 server {
     listen 80 default_server;
     server_name {{ web_server_name }};
-    return 301 https://$host$request_uri;
-}
-
-server {
-    listen 443 ssl default_server;
-    server_name {{ web_server_name }};
     root /var/www/html;
     index index.html;
-
-    ssl_certificate /etc/nginx/ssl/cert.pem;
-    ssl_certificate_key /etc/nginx/ssl/key.pem;
 
     location / {
         try_files $uri $uri/ =404;
