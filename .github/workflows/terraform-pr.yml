@@ -33,14 +33,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Cle publique SSH (lue par aws_key_pair)
-        env:
-          SSH_PUBLIC_KEY: ${{ vars.SSH_PUBLIC_KEY }}
-        run: mkdir -p ~/.ssh && printf '%s\n' "$SSH_PUBLIC_KEY" > ~/.ssh/novasphere.pub
-
-      - name: Display public key
-        run: stat ~/.ssh/novasphere.pub
-
       - uses: aws-actions/configure-aws-credentials@ee295af739c0219fda4e9706cccc4b84b96887ce
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}

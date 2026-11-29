@@ -33,10 +33,6 @@ jobs:
         working-directory: envs/${{ matrix.env }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
-      - name: Cle publique SSH (lue par aws_key_pair)
-        env:
-          SSH_PUBLIC_KEY: ${{ vars.SSH_PUBLIC_KEY }}
-        run: mkdir -p ~/.ssh && printf '%s\n' "$SSH_PUBLIC_KEY" > ~/.ssh/novasphere.pub
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
