@@ -1,9 +1,9 @@
 ---
 - name: Installer nginx
-  ansible.builtin.apt:
+  # Amazon Linux 2023 (dnf) : module générique plutôt que apt
+  ansible.builtin.package:
     name: nginx
     state: present
-    update_cache: true
 
 - name: Deployer la page d'accueil
   ansible.builtin.template:

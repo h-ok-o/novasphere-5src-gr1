@@ -1,0 +1,14 @@
+# Inventaire dynamique : instances de l'ASG novasphere-prod-asg.
+# L'hôte est l'instance-id, utilisé par la connexion aws_ssm de site.yml.
+plugin: amazon.aws.aws_ec2
+regions:
+  - us-east-1
+filters:
+  instance-state-name: running
+  "tag:aws:autoscaling:groupName": novasphere-prod-asg
+hostnames:
+  - instance-id
+groups:
+  web: true
+compose:
+  web_environment: "'prod'"

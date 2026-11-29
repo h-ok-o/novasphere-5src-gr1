@@ -1,0 +1,62 @@
+---
+# Le secret est lu SUR l'instance avec son profil IAM : il ne transite
+# jamais par le poste ou le runner qui lance Ansible.
+
+- name: Obtenir un jeton IMDSv2
+  ansible.builtin.uri:
+    url: http://169.254.169.254/latest/api/token
+    method: PUT
+    headers:
+      X-aws-ec2-metadata-token-ttl-seconds: "60"
+    return_content: true
+  register: app_secret_imds_token
+  no_log: true
+
+- name: Lire la région de l'instance (IMDSv2)
+  ansible.builtin.uri:
+    url: http://169.254.169.254/latest/meta-data/placement/region
+    headers:
+      X-aws-ec2-metadata-token: "{{ app_secret_imds_token.content }}"
+    return_content: true
+  register: app_secret_region
+
+- name: Créer le dossier de configuration applicative
+  ansible.builtin.file:
+    path: "{{ app_secret_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Lire le secret depuis Parameter Store (profil d'instance)
+  ansible.builtin.command:
+    argv:
+      - aws
+      - ssm
+      - get-parameter
+      - --name
+      - "{{ app_secret_parameter_path }}"
+      - --with-decryption
+      - --region
+      - "{{ app_secret_region.content }}"
+      - --query
+      - Parameter.Value
+      - --output
+      - text
+  register: app_secret_value
+  changed_when: false
+  no_log: true
+
+- name: Écrire le secret dans app.conf (0600, root)
+  ansible.builtin.copy:
+    dest: "{{ app_secret_conf_dir }}/app.conf"
+    content: "DB_PASSWORD={{ app_secret_value.stdout }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Calculer l'empreinte tronquée du secret (affichée sur la page)
+  ansible.builtin.set_fact:
+    app_secret_fingerprint: "{{ (app_secret_value.stdout | hash('sha256'))[:8] }}"
+  no_log: true
