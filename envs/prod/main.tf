@@ -21,7 +21,7 @@ locals {
 }
 
 module "web" {
-  source = "git::https://github.com/h-ok-o/terraform-aws-ec2.git?ref=5b6daa79bc1505814e0fc67408e6bc88f7f12780" # v2.0.0
+  source = "git::https://github.com/h-ok-o/terraform-aws-ec2.git?ref=acce9c8ce604e5bced8b1b165e30b7fb2dfab6f3" # v2.0.1
 
   environment           = var.environment
   vpc_id                = module.vpc.vpc_id
