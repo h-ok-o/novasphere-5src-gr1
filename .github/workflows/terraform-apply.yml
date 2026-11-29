@@ -82,6 +82,7 @@ jobs:
       TF_VAR_environment: prod
       TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR }}
       TF_VAR_instance_type: t3.small          # meme valeur que envs/prod/terraform.tfvars.example
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
     defaults:
       run:
         working-directory: envs/prod
