@@ -9,6 +9,19 @@
     ansible_aws_ssm_bucket_name: "{{ lookup('ansible.builtin.env', 'ANSIBLE_AWS_SSM_BUCKET_NAME') | default('novasphere-tfstate-jul', true) }}"
     ansible_remote_tmp: /tmp/.ansible/tmp
   become: true
+  # Les faits sont collectés après l'attente SSM ci-dessous.
+  gather_facts: false
+  pre_tasks:
+    # Instances neuves de l'ASG : l'agent SSM met 1 à 3 min à s'enregistrer
+    # (TargetNotConnected sinon). wait_for_connection réessaie jusqu'au timeout.
+    - name: Attendre que l'instance soit joignable par SSM
+      ansible.builtin.wait_for_connection:
+        delay: 10
+        sleep: 15
+        timeout: 600
+
+    - name: Collecter les faits
+      ansible.builtin.setup:
   roles:
     - app_secret
     - web
