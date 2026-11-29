@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Mot de passe applicatif `db_password` (dev et prod, valeurs différentes) | Secret d'environnement GitHub `DB_PASSWORD` (environnements `dev` et `prod`) ; en local, variable `TF_VAR_db_password` | Terraform, uniquement pendant l'`apply` | Code, `terraform.tfvars`, state, plan, `user_data`, historique Git, logs de CI |
 | Même mot de passe, une fois déployé | Parameter Store `/novasphere/<env>/db_password`, type `SecureString`, clé KMS `aws/ssm` | L'instance, au démarrage, via son profil IAM | — |
-| Même mot de passe, sur l'instance | `/etc/novasphere/app.conf`, mode `0600`, propriétaire root | Le service applicatif | Journaux cloud-init (la sortie est redirigée vers le fichier) |
+| Même mot de passe, sur l'instance | `/etc/novasphere/app.conf`, mode `0600`, propriétaire root | Le service applicatif | Sortie Ansible (tâches en `no_log`) |
 | Identifiants AWS de session du lab | Secrets de dépôt `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `configure-aws-credentials` | Code, historique |
 
 Chaîne de traitement du secret :
@@ -14,10 +14,10 @@ Chaîne de traitement du secret :
 1. `scripts/set-db-password.sh` génère un mot de passe aléatoire par environnement et le pousse dans les secrets d'environnement GitHub, sans l'afficher ni l'écrire sur disque.
 2. Terraform le reçoit par `TF_VAR_db_password`, variable `ephemeral = true` et `sensitive = true`, sans valeur par défaut, avec une validation de longueur (16 caractères minimum).
 3. `aws_ssm_parameter.db_password` l'écrit avec `value_wo` : l'attribut est en écriture seule, il n'est ni dans le plan ni dans le state. `value_wo_version` est obligatoire, car Terraform ne mémorise pas la valeur et ne détecte un changement que par ce compteur.
-4. Au démarrage, `bootstrap.sh` lit le paramètre avec le profil d'instance. Le script ne contient que le nom de l'environnement et la région ; avec `set -e`, si la lecture échoue, nginx ne démarre pas, le health check ELB échoue et l'ASG remplace l'instance.
+4. Après l'`apply`, le playbook Ansible (`ansible/site.yml`, rôle `app_secret`) lit le paramètre sur chaque instance avec son profil IAM (région obtenue par IMDSv2), l'écrit dans `/etc/novasphere/app.conf` en `0600` ; les tâches qui manipulent la valeur sont en `no_log`. Le module `terraform-aws-ec2` (v2.0.0+) n'a plus de `user_data`.
 5. La page `/` affiche l'environnement et « secret chargé : oui/non », jamais la valeur.
 
-Rotation : changer la valeur du secret d'environnement GitHub, incrémenter la variable de dépôt `DB_PASSWORD_VERSION`, relancer l'apply. Le tag `SecretVersion` du Launch Template change, l'ASG déclenche un rolling refresh et les nouvelles instances relisent le paramètre.
+Rotation : changer la valeur du secret d'environnement GitHub, incrémenter la variable de dépôt `DB_PASSWORD_VERSION`, relancer l'apply puis le playbook Ansible, qui réécrit `app.conf` ; l'empreinte affichée sur la page change.
 
 Aucun plan n'a besoin du vrai secret : `value_wo` n'est jamais comparé. Les jobs de plan en pull request et de détection de dérive utilisent donc une valeur jetable (`openssl rand`, masquée dans les logs). Seuls `apply-dev` et `apply-prod` lisent le vrai secret, et `apply-prod` le lit après approbation de l'environnement protégé `prod`.
 

@@ -1,6 +1,12 @@
 # VPC du registre public : deux zones, sous-réseaux publics, SANS NAT Gateway.
 data "aws_availability_zones" "available" {
   state = "available"
+
+  # Zones figées explicitement (CKV_AWS_394) : une nouvelle AZ ne modifie pas le réseau.
+  filter {
+    name   = "zone-name"
+    values = ["${var.aws_region}a", "${var.aws_region}b"]
+  }
 }
 
 locals {
@@ -8,8 +14,7 @@ locals {
 }
 
 module "vpc" {
-  source  = "terraform-aws-modules/vpc/aws"
-  version = "~> 6.0"
+  source = "git::https://github.com/terraform-aws-modules/terraform-aws-vpc.git?ref=b3abd6df2ecf052451a361ed55b8f06f8742a795" # v6.7.3
 
   name = "novasphere-${var.environment}"
   cidr = var.vpc_cidr
