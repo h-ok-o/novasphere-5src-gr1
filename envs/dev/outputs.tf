@@ -10,7 +10,7 @@ output "app_url" {
 
 output "certificate_arn" {
   description = "ARN du certificat ACM importé sur le listener HTTPS."
-  value       = aws_acm_certificate.alb.arn
+  value       = module.web.certificate_arn
 }
 
 output "certificate_pem" {
