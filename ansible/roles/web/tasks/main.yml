@@ -17,16 +17,10 @@
     dest: /var/www/html/index.html
     mode: "0644"
 
-- name: Create /etc/nginx/sites-available directory
-  ansible.builtin.file:
-    state: directory 
-    path: "/etc/nginx/sites-available"
-    mode: 0755
-
 - name: Deployer la configuration du site
   ansible.builtin.template:
     src: site.conf.j2
-    dest: /etc/nginx/sites-available/default
+    dest: /etc/nginx/conf.d/default
     mode: "0644"
   notify: Recharger nginx
 
