@@ -1,4 +1,5 @@
-# Certificat TLS de l'ALB : clé privée + certificat auto-signé, importés dans ACM.
+# Certificat TLS de l'ALB : clé privée + certificat auto-signé. L'import dans
+# ACM et le listener HTTPS sont dans le module web (terraform-aws-ec2 >= v3.0.0).
 #
 # La clé privée est éphémère : générée à chaque run, transmise uniquement à des
 # attributs en écriture seule (*_wo). Elle n'est jamais dans le plan ni dans le
@@ -39,20 +40,3 @@ resource "tls_self_signed_cert" "alb" {
   ]
 }
 
-resource "aws_acm_certificate" "alb" {
-  certificate_body       = tls_self_signed_cert.alb.cert_pem
-  private_key_wo         = ephemeral.tls_private_key.alb.private_key_pem
-  private_key_wo_version = var.certificate_version
-
-  tags = {
-    Name = "novasphere-${var.environment}-alb"
-  }
-
-  lifecycle {
-    # Tout nouveau certificat (rotation ou renouvellement) donne un nouvel import
-    # ACM, signé dans le même apply avec la même clé éphémère. Le nouveau
-    # certificat est attaché au listener avant la suppression de l'ancien.
-    create_before_destroy = true
-    replace_triggered_by  = [tls_self_signed_cert.alb.id]
-  }
-}
