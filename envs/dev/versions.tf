@@ -14,6 +14,10 @@ terraform {
       source  = "hashicorp/local"
       version = "~> 2.5"
     }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.1" # ressource éphémère tls_private_key, private_key_pem_wo
+    }
   }
 
 }
