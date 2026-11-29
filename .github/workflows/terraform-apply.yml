@@ -45,7 +45,7 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: us-east-1
+          aws-region: ${{ secrets.AWS_REGION }}
       - uses: hashicorp/setup-terraform@b75000b53e9ce4de2b4712237bbdb711bdc92aba
         with:
           terraform_version: "1.17.1"
@@ -54,8 +54,17 @@ jobs:
       - run: terraform apply -no-color -input=false tfplan
       - name: Exécuter le playbook Ansible
         working-directory: ansible
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          ANSIBLE_AWS_SSM_BUCKET_NAME: ${{ secrets.ANSIBLE_AWS_SSM_BUCKET_NAME }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
         run: |
-          sudo apt-get update -y && sudo apt-get install -y ansible
+          python3 -m venv .venv
+          source .venv/bin/activate
+          pip install ansible-core boto3 botocore
+          ansible-galaxy collection install -r requirements.yml
           ansible-playbook site.yml \
             -i inventory-dev.ini \
             --private-key ~/.ssh/novasphere
@@ -91,20 +100,26 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: us-east-1
+          aws-region: ${{ secrets.AWS_REGION }}
       - uses: hashicorp/setup-terraform@b75000b53e9ce4de2b4712237bbdb711bdc92aba
         with:
           terraform_version: "1.17.1"
       - run: terraform init -input=false
       - run: terraform plan -no-color -input=false -out=tfplan
       - run: terraform apply -no-color -input=false tfplan
-      - run: cat inventory-prod.ini
-        working-directory: ansible
-      #- run: ssh -i ~/.ssh/novasphere admin@100.53.10.150 -o StrictHostKeyChecking=no -t "exit"
       - name: Exécuter le playbook Ansible
         working-directory: ansible
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          ANSIBLE_AWS_SSM_BUCKET_NAME: ${{ secrets.ANSIBLE_AWS_SSM_BUCKET_NAME }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
         run: |
-          sudo apt-get update -y && sudo apt-get install -y ansible
+          python3 -m venv .venv
+          source .venv/bin/activate
+          pip install ansible-core boto3 botocore
+          ansible-galaxy collection install -r requirements.yml
           ansible-playbook site.yml \
             -i inventory-prod.ini \
             --private-key ~/.ssh/novasphere
@@ -140,7 +155,7 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: us-east-1
+          aws-region: ${{ secrets.AWS_REGION }}
 
       - uses: hashicorp/setup-terraform@b75000b53e9ce4de2b4712237bbdb711bdc92aba
         with:
