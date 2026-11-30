@@ -56,6 +56,7 @@ arn:aws:ssm:<region>:<account-id>:parameter/novasphere/dev/*
 arn:aws:ssm:<region>:<account-id>:parameter/novasphere/prod/*
 ```
 
+Certificat TLS de l'ALB (`envs/<env>/certificate.tf`) : la clé privée RSA 2048 est générée par la ressource **éphémère** `tls_private_key`, puis transmise uniquement à des attributs en écriture seule, `tls_self_signed_cert.private_key_pem_wo` (signature du certificat) et `aws_acm_certificate.private_key_wo` (import dans ACM, fait par le module web). Elle n'est donc ni dans le plan, ni dans le state, ni sur disque ; seul le certificat (public) y figure. Le certificat est auto-signé (pas de nom de domaine dans le Learner Lab) et couvre `*.<région>.elb.amazonaws.com`, donc le nom DNS de l'ALB : vérifiable avec `curl --cacert <(terraform output -raw certificate_pem) "$(terraform output -raw app_url)"`. Les navigateurs l'affichent comme non fiable. Sur un compte classique avec un domaine, un certificat émis par ACM (validation DNS) éviterait toute manipulation de clé privée.
 La politique IAM doit également être cohérente avec l'usage de `SecureString` et de la clé KMS choisie. Avec la clé AWS gérée `alias/aws/ssm`, vérifier les autorisations effectives du compte ; avec une CMK, accorder explicitement les permissions KMS nécessaires, dont `kms:Decrypt` à l'identité concernée.
 
 Cette séparation n'est pas déployée dans le Learner Lab décrit par les variables par défaut du dépôt.
