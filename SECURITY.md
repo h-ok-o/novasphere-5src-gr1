@@ -134,4 +134,3 @@ Ne jamais afficher le secret en clair pour effectuer ces contrôles. Éviter les
 - Le profil par défaut `LabInstanceProfile` est commun aux deux environnements ; l'isolation IAM dev/prod n'est donc pas démontrée.
 - Ansible utilise des inventaires dynamiques YAML et une connexion SSM.
 - Les workflows utilisent les identifiants temporaires du Learner Lab, pas OIDC.
-- Les jobs PR, drift et destroy ont un problème d'accès aux secrets d'environnement, et la CI ne transmet pas le compteur de version du secret.
