@@ -1,105 +1,137 @@
-# Sécurité — registre des décisions
+# Sécurité — architecture, contrôles et limites
 
-## 1. Les secrets et où ils vivent
+Ce document décrit **l'état des fichiers présents dans le dépôt NovaSphere**, ainsi que les dépendances externes explicitement référencées. La couche EC2 / web est fournie par le dépôt GitHub distinct [`h-ok-o/terraform-aws-ec2`](https://github.com/h-ok-o/terraform-aws-ec2), appelé depuis `envs/dev/main.tf` et `envs/prod/main.tf` sous le nom de module Terraform `web`.
 
-| Secret | Où il vit | Qui le lit | Jamais dans |
+Les deux environnements épinglent exactement la même révision : `4a9e1ec3342d2ca7b8b709044f66d216e7c5d8e0` (commentée `v3.0.0`). Terraform récupère ce dépôt externe pendant `terraform init` ; son code n'est pas inclus dans le présent dépôt. Les contrôles et descriptions ci-dessous distinguent donc les paramètres transmis par NovaSphere des comportements internes du module externe. Toute affirmation sur les ressources réellement créées par ce module doit être vérifiée dans cette révision précise, et non dans sa branche par défaut ou dans une version plus récente.
+
+## 1. Secrets : stockage et circulation
+
+| Donnée | Stockage / transmission | Accès prévu | Points d'attention |
 |---|---|---|---|
-| Mot de passe applicatif `db_password` (dev et prod, valeurs différentes) | Secret d'environnement GitHub `DB_PASSWORD` (environnements `dev` et `prod`) ; en local, variable `TF_VAR_db_password` | Terraform, uniquement pendant l'`apply` | Code, `terraform.tfvars`, state, plan, `user_data`, historique Git, logs de CI |
-| Même mot de passe, une fois déployé | Parameter Store `/novasphere/<env>/db_password`, type `SecureString`, clé KMS `aws/ssm` | L'instance, au démarrage, via son profil IAM | — |
-| Même mot de passe, sur l'instance | `/etc/novasphere/app.conf`, mode `0600`, propriétaire root | Le service applicatif | Sortie Ansible (tâches en `no_log`) |
-| Identifiants AWS de session du lab | Secrets de dépôt `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `configure-aws-credentials` | Code, historique |
-| Clé privée TLS de l'ALB (une par environnement) | Ressource éphémère `tls_private_key` (mémoire de Terraform pendant le run), puis ACM | L'ALB, via le certificat ACM | Code, state, plan, disque, historique Git, logs de CI |
+| Mot de passe applicatif `db_password` | Secret GitHub `DB_PASSWORD` dans les environnements `dev` et `prod` ; en local, variable `TF_VAR_db_password` | Terraform, puis Parameter Store | Ne pas mettre dans `terraform.tfvars`, le code, Git ou les logs |
+| Mot de passe déployé | Parameter Store, `/novasphere/<env>/db_password`, type `SecureString`, clé `alias/aws/ssm` | Instance via son profil IAM et `ssm:GetParameter` avec déchiffrement | Le profil `LabInstanceProfile` du Learner Lab est partagé et trop permissif pour isoler dev/prod |
+| Mot de passe sur l'instance | `/etc/novasphere/app.conf`, propriétaire `root`, mode `0600` | Service applicatif | La tâche Ansible qui lit et écrit le secret utilise `no_log: true` |
+| Identifiants AWS du Learner Lab | Secrets du dépôt `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | GitHub Actions | Temporaires ; à renouveler après `Start Lab` |
+| Clé privée du certificat ALB | Ressource éphémère `tls_private_key`, transmise aux attributs `*_wo` | Import dans ACM via le module EC2 | Elle n'est pas destinée à être persistée dans le state ou sur disque |
 
-Chaîne de traitement du secret :
+### Mot de passe applicatif
 
-1. `scripts/set-db-password.sh` génère un mot de passe aléatoire par environnement et le pousse dans les secrets d'environnement GitHub, sans l'afficher ni l'écrire sur disque.
-2. Terraform le reçoit par `TF_VAR_db_password`, variable `ephemeral = true` et `sensitive = true`, sans valeur par défaut, avec une validation de longueur (16 caractères minimum).
-3. `aws_ssm_parameter.db_password` l'écrit avec `value_wo` : l'attribut est en écriture seule, il n'est ni dans le plan ni dans le state. `value_wo_version` est obligatoire, car Terraform ne mémorise pas la valeur et ne détecte un changement que par ce compteur.
-4. Après l'`apply`, le playbook Ansible (`ansible/site.yml`, rôle `app_secret`) lit le paramètre sur chaque instance avec son profil IAM (région obtenue par IMDSv2), l'écrit dans `/etc/novasphere/app.conf` en `0600` ; les tâches qui manipulent la valeur sont en `no_log`. Le module `terraform-aws-ec2` (v2.0.0+) n'a plus de `user_data`.
-5. La page `/` affiche l'environnement et « secret chargé : oui/non », jamais la valeur.
+Les fichiers `envs/dev/variables.tf` et `envs/prod/variables.tf` déclarent `db_password` comme `sensitive = true` et `ephemeral = true`, sans valeur par défaut, avec une longueur minimale de 16 caractères.
 
-Rotation : changer la valeur du secret d'environnement GitHub, incrémenter la variable de dépôt `DB_PASSWORD_VERSION`, relancer l'apply puis le playbook Ansible, qui réécrit `app.conf` ; l'empreinte affichée sur la page change.
+`envs/<env>/secrets.tf` écrit la valeur dans Parameter Store avec `value_wo` et `value_wo_version`. L'attribut `value_wo` est en écriture seule ; Terraform ne conserve pas la valeur dans le state. Comme Terraform ne peut pas comparer la valeur précédente, `db_password_version` sert de compteur de rotation.
+
+Le playbook `ansible/roles/app_secret/tasks/main.yml` :
+1. obtient un jeton IMDSv2 ;
+2. lit la région de l'instance via IMDSv2 ;
+3. récupère le paramètre SSM avec `aws ssm get-parameter --with-decryption` ;
+4. écrit `/etc/novasphere/app.conf` en `0600`, propriété `root:root` ;
+5. calcule une empreinte SHA-256 tronquée pour l'affichage applicatif.
+
+Les tâches qui manipulent la valeur du secret sont marquées `no_log: true`. Le secret passe néanmoins par le contrôleur Ansible lors de l'exécution de la tâche distante : protéger les identifiants AWS du contrôleur et ne pas activer de débogage verbeux susceptible d'exposer des variables.
+
+**Rotation :** modifier le secret `DB_PASSWORD` de l'environnement GitHub concerné, incrémenter `db_password_version` (localement via `TF_VAR_db_password_version`, ou en ajoutant la variable correspondante au workflow), relancer l'apply puis le playbook Ansible. Dans la version actuelle des workflows, `TF_VAR_db_password_version` n'est pas défini : la valeur Terraform par défaut `1` est donc utilisée en CI. Cette lacune doit être corrigée pour que la rotation soit effectivement détectée par Terraform.
+
+### Certificat TLS de l'ALB
+
+`envs/<env>/certificate.tf` génère une clé RSA 2048 avec la ressource éphémère `tls_private_key`, puis crée un certificat auto-signé avec `tls_self_signed_cert`. La clé privée est transmise via `private_key_pem_wo` et `private_key_wo` au module EC2, qui gère l'import ACM et le listener HTTPS.
+
+Le nom DNS du certificat est `*.${var.aws_region}.elb.amazonaws.com`. Le certificat est auto-signé : les clients ne lui font pas confiance par défaut. Les sorties `certificate_pem` et `app_url` permettent un test avec `curl --cacert` (voir `README.md`).
+
+La variable `certificate_version` est le signal explicite de renouvellement de la clé/certificat. Le certificat est également configuré avec `early_renewal_hours = 720` ; son renouvellement anticipé dépend toutefois de l'exécution d'un nouvel `terraform apply`. Ne pas considérer le renouvellement comme automatique en l'absence d'apply.
+
+## 2. IAM et séparation des environnements
+
+### Configuration réellement utilisée dans le Learner Lab
+
+Les deux environnements utilisent par défaut `LabInstanceProfile` (`instance_profile_name` dans leurs variables). Le profil précréé est partagé et ne permet pas de démontrer le moindre privilège entre dev et prod. Une instance de dev peut potentiellement accéder à des paramètres de prod si le rôle associé au profil possède cette permission. Idéalement dans un vrai contexte une InstanceProfile doit être créé pour chaque environnements dev et prod dans le but de bien distinguer les accès sur chaque instances.
+
+La configuration Ansible utilise le profil de l'instance pour lire le paramètre SSM ; le contrôleur Ansible utilise, lui, les identifiants temporaires AWS du lab pour découvrir les instances et établir la connexion SSM.
+
+### Cible recommandée sur un compte AWS classique
+
+Créer deux rôles d'instance distincts, assumables uniquement par `ec2.amazonaws.com`, et limiter chacun à `ssm:GetParameter` sur le chemin de son environnement, par exemple :
+
+```text
+arn:aws:ssm:<region>:<account-id>:parameter/novasphere/dev/*
+arn:aws:ssm:<region>:<account-id>:parameter/novasphere/prod/*
+```
 
 Certificat TLS de l'ALB (`envs/<env>/certificate.tf`) : la clé privée RSA 2048 est générée par la ressource **éphémère** `tls_private_key`, puis transmise uniquement à des attributs en écriture seule, `tls_self_signed_cert.private_key_pem_wo` (signature du certificat) et `aws_acm_certificate.private_key_wo` (import dans ACM, fait par le module web). Elle n'est donc ni dans le plan, ni dans le state, ni sur disque ; seul le certificat (public) y figure. Le certificat est auto-signé (pas de nom de domaine dans le Learner Lab) et couvre `*.<région>.elb.amazonaws.com`, donc le nom DNS de l'ALB : vérifiable avec `curl --cacert <(terraform output -raw certificate_pem) "$(terraform output -raw app_url)"`. Les navigateurs l'affichent comme non fiable. Sur un compte classique avec un domaine, un certificat émis par ACM (validation DNS) éviterait toute manipulation de clé privée.
+La politique IAM doit également être cohérente avec l'usage de `SecureString` et de la clé KMS choisie. Avec la clé AWS gérée `alias/aws/ssm`, vérifier les autorisations effectives du compte ; avec une CMK, accorder explicitement les permissions KMS nécessaires, dont `kms:Decrypt` à l'identité concernée.
 
-Rotation du certificat : incrémenter `certificate_version` (ou laisser un apply le renouveler automatiquement dans les 30 jours avant l'expiration). Une nouvelle clé et un nouveau certificat sont générés dans le même apply, importés dans ACM sous un nouvel ARN (`create_before_destroy`), attachés au listener 443, puis l'ancien certificat est supprimé.
+Cette séparation n'est pas déployée dans le Learner Lab décrit par les variables par défaut du dépôt.
 
-Aucun plan n'a besoin du vrai secret : `value_wo` n'est jamais comparé. Les jobs de plan en pull request et de détection de dérive utilisent donc une valeur jetable (`openssl rand`, masquée dans les logs). Seuls `apply-dev` et `apply-prod` lisent le vrai secret, et `apply-prod` le lit après approbation de l'environnement protégé `prod`.
+## 3. Réseau, instances et exposition
 
-## 2. Politique IAM que l'instance devrait avoir
+Les fichiers `envs/<env>/network.tf` créent un VPC avec deux sous-réseaux publics, `map_public_ip_on_launch = true` et sans NAT Gateway. Le module `web` du dépôt externe [`h-ok-o/terraform-aws-ec2`](https://github.com/h-ok-o/terraform-aws-ec2), épinglé sur le commit `4a9e1ec3342d2ca7b8b709044f66d216e7c5d8e0` (commentaire `v3.0.0`), reçoit les identifiants du VPC et des sous-réseaux publics.
 
-Dans le Learner Lab, la création de rôles IAM est refusée : les instances utilisent le profil précréé `LabInstanceProfile` (rôle `LabRole`), qui peut lire tous les paramètres, y compris ceux de prod. Le moindre privilège n'est donc pas démontrable sur le compte du lab.
+Les fichiers Terraform locaux ne déclarent pas directement les Security Groups, le Launch Template ou l'ALB : ces ressources sont encapsulées dans le module `web` du dépôt externe `h-ok-o/terraform-aws-ec2`, à la révision épinglée ci-dessus. Les affirmations détaillées sur les règles entrantes/sortantes, les listeners, les redirections HTTP→HTTPS, le chiffrement du volume racine et les options IMDS doivent être vérifiées dans cette version précise du module avant d'être présentées comme garanties.
 
-Sur un compte classique, il faudrait créer un rôle assumable uniquement par `ec2.amazonaws.com`, avec une seule action, `ssm:GetParameter`, sur la ressource `arn:aws:ssm:<région>:<compte>:parameter/novasphere/<environnement>/*`. Une instance de dev recevrait `AccessDeniedException` en lisant `/novasphere/prod/db_password`. Aucune permission `kms:Decrypt` n'est nécessaire avec la clé gérée `aws/ssm`, dont la politique de clé autorise les principaux du compte via le service SSM. Cette variante n'est pas déployée dans le Learner Lab, où la création de rôles IAM est refusée.
+Les éléments explicitement configurés ou transmis par les fichiers du dépôt :
+- AMI Amazon Linux 2023 x86_64 recherchée dynamiquement ;
+- type d'instance par défaut `t3.micro` dans les variables (le job CI prod force `t3.small`) ;
+- profil d'instance par défaut `LabInstanceProfile` ;
+- certificat auto-signé et paramètres de version/validité transmis au module ;
+- sous-réseaux publics, sans NAT Gateway.
 
-## 3. Durcissement des ressources
+**Conséquence :** les instances ont une exposition réseau publique potentielle liée aux sous-réseaux publics et à l'option d'attribution d'IP publique. La protection effective dépend des Security Groups et de la configuration du module EC2 épinglé.
 
-- **Aucun SSH** : aucune règle sur le port 22, aucune key pair, pas de `key_name` dans le Launch Template.
-- **Security Group des instances** : entrée 80 uniquement depuis le Security Group de l'ALB ; sortie limitée à 443 (API SSM) et 80 (dépôts apt). DNS, IMDS et NTP ne passent pas par les Security Groups.
-- **Security Group de l'ALB** : entrée 80 et 443 depuis Internet (service public), sortie 80 vers le Security Group des instances seulement.
-- **HTTPS sur l'ALB** (module `terraform-aws-ec2` v3.0.0) : listener 443 avec le certificat ACM de l'environnement, politique `ELBSecurityPolicy-TLS13-1-2-2021-06` (TLS 1.3 et 1.2 seulement). Le listener 80 ne transmet rien aux instances : il répond `301` vers `https://` (hôte, chemin et query string conservés). Le TLS est terminé sur l'ALB ; le trafic ALB → instances reste en HTTP dans le VPC, limité au Security Group de l'ALB.
-- **IMDSv2 exigé** : `http_tokens = "required"`, `http_put_response_hop_limit = 1`, `instance_metadata_tags = "disabled"`.
-- **Disque racine chiffré** (gp3), nom de périphérique lu depuis l'AMI.
-- **ALB** : `drop_invalid_header_fields = true`.
-- **Règles de sécurité en ressources séparées**, avec description, `name_prefix` et `create_before_destroy`.
+## 4. Contrôles automatisés présents dans le dépôt
 
-## 4. Résultats du scan checkov
+Le workflow `.github/workflows/terraform-pr.yml` exécute actuellement :
+- `terraform fmt -check -recursive` ;
+- Gitleaks via `gitleaks/gitleaks-action` ;
+- `terraform init` et `terraform validate` ;
+- Checkov via `bridgecrewio/checkov-action` ;
+- un `terraform plan` pour `envs/dev`, dont la sortie est publiée en commentaire de pull request.
 
-Commande : `checkov --config-file .checkov.yaml` (checkov 3.4.5, cadres `terraform` et `secrets`), exécutée aussi en CI à chaque pull request (job `security-scan`).
+## 5. CI GitHub Actions : modèle d'identité et points de vigilance
 
-Avant durcissement, sur `envs/dev` du dépôt de référence : 23 contrôles passés, 14 échoués. Après : 0 échoué, les exceptions ci-dessous sont portées en ligne (`#checkov:skip=ID:raison`) au plus près de la ressource.
+### Authentification AWS
 
-| Contrôle | Traitement |
-|---|---|
-| CKV_AWS_382 (×2) sortie `0.0.0.0/0` tous ports | **Corrigé** : sorties limitées à 80/443 (instances) et au SG des instances (ALB) |
-| CKV_AWS_23 (×2) description des règles | **Corrigé** : toutes les règles ont une description |
-| CKV_AWS_131 en-têtes HTTP invalides | **Corrigé** : `drop_invalid_header_fields = true` |
-| CKV_AWS_79 IMDSv2 | **Corrigé** (déjà traité au départ), complété par hop limit 1 |
-| CKV_AWS_260 entrée 0.0.0.0/0 port 80 (ALB) | **Documenté** : l'ALB est public par conception |
-| CKV_AWS_260 sur la règle des instances | **Documenté** : faux positif, la source est le Security Group de l'ALB, pas un CIDR |
-| CKV_AWS_2, CKV_AWS_103, CKV2_AWS_20 (HTTPS, TLS, redirection) | **Corrigé** (module v3.0.0) : listener 443 avec certificat ACM et politique TLS 1.3/1.2, listener 80 en redirection `301` vers HTTPS |
-| CKV_AWS_378 target group en HTTP | **Documenté** : TLS terminé sur l'ALB, HTTP entre l'ALB et les instances dans le VPC, restreint par Security Group |
-| CKV_AWS_91 logs d'accès ALB | **Documenté** : hors périmètre, coût et stockage S3 supplémentaires |
-| CKV_AWS_150 protection contre la suppression de l'ALB | **Documenté** : le `destroy` après chaque session du lab est obligatoire |
-| CKV2_AWS_28 WAF devant l'ALB | **Documenté** : coût, hors périmètre du socle |
-| CKV_AWS_337 paramètre SSM chiffré par une CMK | **Documenté** : clé gérée `aws/ssm` ; une CMK ajouterait une clé à gérer sans gain démontrable dans le lab |
-| CKV_TF_1 module épinglé par hash de commit | **Documenté** : module du registre épinglé par contrainte de version (`~> 6.0`) et `.terraform.lock.hcl` |
+Les workflows utilisent les secrets du dépôt :
+- `AWS_ACCESS_KEY_ID`
+- `AWS_SECRET_ACCESS_KEY`
+- `AWS_SESSION_TOKEN`
+- `ANSIBLE_AWS_SSM_BUCKET_NAME`
+- `DB_PASSWORD`
 
-Le cadre `secrets` de checkov, lancé sur tout le dépôt, ne remonte aucun secret en clair.
+Ils sont fournis par AWS Learner Lab et doivent être renouvelés après chaque `Start Lab`. Les workflows utilisent `vars.AWS_REGION` pour sélectionner la région.
 
-## 5. Preuves de non-fuite
+Ce dépôt n'implémente pas actuellement de fédération OIDC. Une configuration OIDC sur un compte AWS classique est une évolution possible, mais ne doit pas être présentée comme le mécanisme utilisé ici.
 
-Après le premier déploiement, vérifier manuellement que la valeur fournie dans `TF_VAR_db_password` n'apparaît pas dans l'arbre de travail, l'historique Git, `terraform state pull`, le `user_data` des versions du Launch Template ou les logs des dix derniers runs de CI. Reporter les résultats ci-dessous :
+### Secrets d'environnement
 
-- Code et historique Git : ______
-- `terraform state pull | grep` : ______ (attendu : 0 occurrence, `value_wo` n'est pas stocké)
-- `user_data` : ______
-- Logs de CI : ______
-- Lecture depuis une instance de `/novasphere/<env>/db_password` : ______ (attendu : succès, et page `/` affichant « secret chargé : oui »)
+Les jobs `apply-dev` et `apply-prod` déclarent respectivement `environment: dev` et `environment: prod`. Ils peuvent donc lire le secret `DB_PASSWORD` défini dans l'environnement correspondant. Le job `apply-prod` ne nécessite une approbation humaine que si des *required reviewers* sont configurés dans les paramètres de l'environnement GitHub `prod`.
 
-## 6. Identifiants de la CI
+En revanche, les jobs `plan-dev` de `terraform-pr.yml`, `drift` de `terraform-apply.yml` et `destroy` de `terraform-destroy.yml` ne déclarent pas d'environnement GitHub. Ils ne peuvent donc pas lire les secrets `DB_PASSWORD` qui sont uniquement définis au niveau des environnements. Comme `db_password` est obligatoire et sans valeur par défaut, ces opérations risquent d'échouer avec une variable vide/non fournie. Pour les plans, fournir une valeur aléatoire jetable sans l'exposer, ou revoir explicitement le modèle d'accès aux secrets.
 
-**Learner Lab (utilisé ici).** La CI s'authentifie avec les trois identifiants de session du lab du référent AWS, en secrets du dépôt, remis à jour à chaque Start Lab par `scripts/ci-secrets.sh` (et avant la soutenance). Ils expirent avec la session (environ 4 h), ce qui borne une fuite dans le temps. Risques assumés :
+Autre écart : les workflows ne transmettent pas `DB_PASSWORD_VERSION` / `TF_VAR_db_password_version`. La version reste à `1` par défaut dans la CI ; la rotation décrite plus haut ne sera pas prise en compte tant que ce point n'est pas corrigé.
 
-- Une pull request ouverte depuis une branche du dépôt reçoit ces secrets : tout collaborateur avec le droit d'écriture peut les lire en modifiant un workflow dans sa branche. Seuls les membres de l'équipe sont collaborateurs.
-- Les workflows déclarent des `permissions:` minimales et n'utilisent pas `pull_request_target`.
-- Le secret applicatif `DB_PASSWORD` est un secret d'**environnement** : le secret de prod n'est lisible que par un job qui a passé l'approbation de l'environnement `prod`.
+Les workflows transmettent également `TF_VAR_admin_cidr` et, dans le workflow destroy, `TF_VAR_generate_inventory`. `admin_cidr` n'est déclarée dans aucun des fichiers `variables.tf`. `generate_inventory` est déclarée uniquement dans `envs/prod/variables.tf`, mais aucun mécanisme de génération d'inventaire n'est défini dans les fichiers Terraform fournis. Ces variables d'environnement ne doivent donc pas être décrites comme configurant actuellement des règles SSH ou une génération effective d'inventaire.
 
-**Compte AWS personnel (version entreprise).** Fédération OIDC, aucun secret stocké : le fournisseur d'identité `token.actions.githubusercontent.com` et un rôle assumable via `sts:AssumeRoleWithWebIdentity`, avec une condition sur `aud` et sur `sub` limitée à ce dépôt (`repo:<organisation>/<dépôt>:*`, idéalement resserrée à `environment:prod` pour le rôle de prod). Le jeton est émis à chaque exécution et dure quelques minutes ; il n'y a rien à renouveler ni à voler dans GitHub. Le code est dans `envs/dev/ci_oidc_compte_classique.tf.exemple`, avec `id-token: write` et `role-to-assume` dans les workflows. La politique `AdministratorAccess` de l'exemple est à remplacer par un rôle limité aux services utilisés.
+## 6. Vérifications à effectuer après déploiement
 
-## 7. Limites connues
+Les points suivants sont des vérifications opérationnelles à effectuer ; ils ne sont pas considérés comme des preuves déjà obtenues :
 
-- Le state S3 contient des identifiants de ressources et des métadonnées, pas le secret ; le bucket doit rester versionné, chiffré et sans accès public.
-- Le HTTP entre Internet et l'ALB est en clair tant que l'extension HTTPS n'est pas réalisée.
-- Les instances ont une IP publique (pas de NAT Gateway, imposé par le socle) ; seul l'ALB peut les joindre.
+- [ ] Vérifier que la valeur de `db_password` n'apparaît pas dans `terraform state pull`.
+- [ ] Vérifier qu'aucune valeur sensible n'est présente dans les plans ou les logs GitHub Actions.
+- [ ] Vérifier que le paramètre `/novasphere/<env>/db_password` existe en `SecureString`.
+- [ ] Vérifier que l'instance peut lire le paramètre via son profil IAM.
+- [ ] Vérifier les permissions effectives du profil `LabInstanceProfile` et documenter l'absence d'isolation dev/prod.
+- [ ] Vérifier les Security Groups, les listeners ALB, les règles de sortie et les options IMDS dans la version du module EC2 réellement téléchargée.
+- [ ] Exécuter Checkov et Gitleaks, conserver les sorties datées et documenter chaque exception justifiée.
 
-## État de cette implémentation dans le dépôt NovaSphere
+Ne jamais afficher le secret en clair pour effectuer ces contrôles. Éviter les commandes qui impriment le contenu du paramètre ou les variables Ansible enregistrées.
 
-- Le module `modules/ec2-server` est local et partagé par `envs/dev` et `envs/prod`.
-- Les paramètres SSM `SecureString` sont créés séparément dans chaque state, sous `/novasphere/dev/db_password` et `/novasphere/prod/db_password`. La valeur est transmise par la variable éphémère `TF_VAR_db_password` et écrite avec `value_wo` / `value_wo_version`.
-- Le Launch Template transmet uniquement l'environnement, la région et le chemin SSM au script `templatefile`. Le script récupère le secret par le profil d'instance et le stocke dans `/etc/novasphere/app.conf` avec le mode `0600`.
-- Le Launch Template impose IMDSv2 (`http_tokens = "required"`, hop limit `1`, tags IMDS désactivés), chiffre le volume racine gp3 et ne configure ni SSH ni key pair.
-- Le profil `LabInstanceProfile` reste partagé, conformément à la limitation IAM du Learner Lab ; il n'isole donc pas les chemins dev et prod.
-- Les exceptions Checkov relatives à l'ALB public en HTTP, aux logs ALB, à la suppression de l'ALB, au WAF et à la clé gérée `aws/ssm` sont documentées au plus près des ressources par `#checkov:skip`.
+## 7. État de l'implémentation dans cette version du dépôt
 
-Le scan local n'a pas pu être exécuté dans l'environnement de préparation (binaire `checkov` absent et aucune installation disponible). Il est configuré dans `.checkov.yaml` et dans le workflow `.github/workflows/security-scan.yml`. Il reste à vérifier son résultat après push, puis à corriger ou documenter tout contrôle supplémentaire remonté.
+- Deux configurations Terraform distinctes : `envs/dev` et `envs/prod`, chacune avec son propre state S3.
+- Les deux backends pointent actuellement vers le bucket `novasphere-tfstate-jul`, en région `us-east-1`, avec une clé d'objet différente.
+- Les paramètres SSM `SecureString` sont créés sous `/novasphere/dev/db_password` et `/novasphere/prod/db_password`.
+- `db_password` est une variable Terraform éphémère et sensible ; `value_wo` / `value_wo_version` sont utilisés pour l'écriture du paramètre.
+- La clé TLS est créée par une ressource éphémère ; le certificat auto-signé est exporté comme donnée publique via `certificate_pem`.
+- Le module VPC et le module EC2 sont des dépendances Git externes épinglées par commit. Le module EC2 provient du dépôt distinct [h-ok-o/terraform-aws-ec2](https://github.com/h-ok-o/terraform-aws-ec2), révision `4a9e1ec3342d2ca7b8b709044f66d216e7c5d8e0` (`v3.0.0`) ; son code n'est pas inclus dans le dépôt NovaSphere.
+- Le profil par défaut `LabInstanceProfile` est commun aux deux environnements ; l'isolation IAM dev/prod n'est donc pas démontrée.
+- Ansible utilise des inventaires dynamiques YAML et une connexion SSM.
+- Les workflows utilisent les identifiants temporaires du Learner Lab, pas OIDC.
