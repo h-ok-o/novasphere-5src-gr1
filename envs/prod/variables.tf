@@ -71,3 +71,25 @@ variable "db_password_version" {
     error_message = "db_password_version doit être un entier positif."
   }
 }
+
+variable "certificate_version" {
+  description = "Compteur à incrémenter pour régénérer la clé privée et le certificat de l'ALB (la clé n'est pas dans le state)."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.certificate_version >= 1 && floor(var.certificate_version) == var.certificate_version
+    error_message = "certificate_version doit être un entier positif."
+  }
+}
+
+variable "certificate_validity_hours" {
+  description = "Durée de validité du certificat auto-signé de l'ALB, en heures."
+  type        = number
+  default     = 8760 # 1 an
+
+  validation {
+    condition     = var.certificate_validity_hours >= 744
+    error_message = "La validité doit dépasser la fenêtre de renouvellement anticipé (720 h)."
+  }
+}

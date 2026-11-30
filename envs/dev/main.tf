@@ -21,14 +21,17 @@ locals {
 }
 
 module "web" {
-  source = "git::https://github.com/h-ok-o/terraform-aws-ec2.git?ref=acce9c8ce604e5bced8b1b165e30b7fb2dfab6f3" # v2.0.1
+  source = "git::https://github.com/h-ok-o/terraform-aws-ec2.git?ref=4a9e1ec3342d2ca7b8b709044f66d216e7c5d8e0" # v3.0.0
 
-  environment           = var.environment
-  vpc_id                = module.vpc.vpc_id
-  subnet_ids            = module.vpc.public_subnets
-  ami_id                = data.aws_ami.al2023.id
-  root_device_name      = data.aws_ami.al2023.root_device_name
-  instance_type         = var.instance_type
-  instance_profile_name = var.instance_profile_name
+  environment             = var.environment
+  vpc_id                  = module.vpc.vpc_id
+  subnet_ids              = module.vpc.public_subnets
+  ami_id                  = data.aws_ami.al2023.id
+  root_device_name        = data.aws_ami.al2023.root_device_name
+  instance_type           = var.instance_type
+  instance_profile_name   = var.instance_profile_name
+  certificate_body        = tls_self_signed_cert.alb.cert_pem
+  certificate_private_key = ephemeral.tls_private_key.alb.private_key_pem
+  certificate_version     = var.certificate_version
   # Configuration des instances (nginx, secret) : ansible/ via SSM.
 }

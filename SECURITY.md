@@ -8,6 +8,7 @@
 | Même mot de passe, une fois déployé | Parameter Store `/novasphere/<env>/db_password`, type `SecureString`, clé KMS `aws/ssm` | L'instance, au démarrage, via son profil IAM | — |
 | Même mot de passe, sur l'instance | `/etc/novasphere/app.conf`, mode `0600`, propriétaire root | Le service applicatif | Sortie Ansible (tâches en `no_log`) |
 | Identifiants AWS de session du lab | Secrets de dépôt `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `configure-aws-credentials` | Code, historique |
+| Clé privée TLS de l'ALB (une par environnement) | Ressource éphémère `tls_private_key` (mémoire de Terraform pendant le run), puis ACM | L'ALB, via le certificat ACM | Code, state, plan, disque, historique Git, logs de CI |
 
 Chaîne de traitement du secret :
 
@@ -18,6 +19,10 @@ Chaîne de traitement du secret :
 5. La page `/` affiche l'environnement et « secret chargé : oui/non », jamais la valeur.
 
 Rotation : changer la valeur du secret d'environnement GitHub, incrémenter la variable de dépôt `DB_PASSWORD_VERSION`, relancer l'apply puis le playbook Ansible, qui réécrit `app.conf` ; l'empreinte affichée sur la page change.
+
+Certificat TLS de l'ALB (`envs/<env>/certificate.tf`) : la clé privée RSA 2048 est générée par la ressource **éphémère** `tls_private_key`, puis transmise uniquement à des attributs en écriture seule, `tls_self_signed_cert.private_key_pem_wo` (signature du certificat) et `aws_acm_certificate.private_key_wo` (import dans ACM, fait par le module web). Elle n'est donc ni dans le plan, ni dans le state, ni sur disque ; seul le certificat (public) y figure. Le certificat est auto-signé (pas de nom de domaine dans le Learner Lab) et couvre `*.<région>.elb.amazonaws.com`, donc le nom DNS de l'ALB : vérifiable avec `curl --cacert <(terraform output -raw certificate_pem) "$(terraform output -raw app_url)"`. Les navigateurs l'affichent comme non fiable. Sur un compte classique avec un domaine, un certificat émis par ACM (validation DNS) éviterait toute manipulation de clé privée.
+
+Rotation du certificat : incrémenter `certificate_version` (ou laisser un apply le renouveler automatiquement dans les 30 jours avant l'expiration). Une nouvelle clé et un nouveau certificat sont générés dans le même apply, importés dans ACM sous un nouvel ARN (`create_before_destroy`), attachés au listener 443, puis l'ancien certificat est supprimé.
 
 Aucun plan n'a besoin du vrai secret : `value_wo` n'est jamais comparé. Les jobs de plan en pull request et de détection de dérive utilisent donc une valeur jetable (`openssl rand`, masquée dans les logs). Seuls `apply-dev` et `apply-prod` lisent le vrai secret, et `apply-prod` le lit après approbation de l'environnement protégé `prod`.
 
@@ -31,7 +36,8 @@ Sur un compte classique, il faudrait créer un rôle assumable uniquement par `e
 
 - **Aucun SSH** : aucune règle sur le port 22, aucune key pair, pas de `key_name` dans le Launch Template.
 - **Security Group des instances** : entrée 80 uniquement depuis le Security Group de l'ALB ; sortie limitée à 443 (API SSM) et 80 (dépôts apt). DNS, IMDS et NTP ne passent pas par les Security Groups.
-- **Security Group de l'ALB** : entrée 80 depuis Internet (service public), sortie 80 vers le Security Group des instances seulement.
+- **Security Group de l'ALB** : entrée 80 et 443 depuis Internet (service public), sortie 80 vers le Security Group des instances seulement.
+- **HTTPS sur l'ALB** (module `terraform-aws-ec2` v3.0.0) : listener 443 avec le certificat ACM de l'environnement, politique `ELBSecurityPolicy-TLS13-1-2-2021-06` (TLS 1.3 et 1.2 seulement). Le listener 80 ne transmet rien aux instances : il répond `301` vers `https://` (hôte, chemin et query string conservés). Le TLS est terminé sur l'ALB ; le trafic ALB → instances reste en HTTP dans le VPC, limité au Security Group de l'ALB.
 - **IMDSv2 exigé** : `http_tokens = "required"`, `http_put_response_hop_limit = 1`, `instance_metadata_tags = "disabled"`.
 - **Disque racine chiffré** (gp3), nom de périphérique lu depuis l'AMI.
 - **ALB** : `drop_invalid_header_fields = true`.
@@ -51,7 +57,8 @@ Avant durcissement, sur `envs/dev` du dépôt de référence : 23 contrôles pas
 | CKV_AWS_79 IMDSv2 | **Corrigé** (déjà traité au départ), complété par hop limit 1 |
 | CKV_AWS_260 entrée 0.0.0.0/0 port 80 (ALB) | **Documenté** : l'ALB est public par conception |
 | CKV_AWS_260 sur la règle des instances | **Documenté** : faux positif, la source est le Security Group de l'ALB, pas un CIDR |
-| CKV_AWS_2, CKV_AWS_103, CKV2_AWS_20, CKV_AWS_378 (HTTP, TLS, redirection) | **Documenté** : le HTTPS (certificat ACM, listener 443, redirection) est l'extension d'équipe, pas le socle |
+| CKV_AWS_2, CKV_AWS_103, CKV2_AWS_20 (HTTPS, TLS, redirection) | **Corrigé** (module v3.0.0) : listener 443 avec certificat ACM et politique TLS 1.3/1.2, listener 80 en redirection `301` vers HTTPS |
+| CKV_AWS_378 target group en HTTP | **Documenté** : TLS terminé sur l'ALB, HTTP entre l'ALB et les instances dans le VPC, restreint par Security Group |
 | CKV_AWS_91 logs d'accès ALB | **Documenté** : hors périmètre, coût et stockage S3 supplémentaires |
 | CKV_AWS_150 protection contre la suppression de l'ALB | **Documenté** : le `destroy` après chaque session du lab est obligatoire |
 | CKV2_AWS_28 WAF devant l'ALB | **Documenté** : coût, hors périmètre du socle |
