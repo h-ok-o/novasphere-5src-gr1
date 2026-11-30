@@ -47,14 +47,7 @@ GitHub : PR -> fmt, validate, plan en commentaire
 
 `templatefile` transmet à `bootstrap.sh` le nom de l'environnement. L'instance lit le paramètre correspondant grâce à son profil IAM et l'écrit dans un fichier réservé à `root`. La page affiche l'environnement et « secret chargé : oui », jamais la valeur.
 
-## Extension notée : administration sans SSH
-
-- Via ansible et le connecteur SSM aux instances d'un environnement
-- Aucun `aws_key_pair`, aucune clé, aucun port 22.
-- Prérequis : agent SSM présent dans l'AMI, droits SSM du `LabInstanceProfile`, accès sortant des instances.
-- Écartés : SSH et bastion (port ouvert, clés à gérer).
-
-## Complément hors barème : HTTPS
+## Extension notée : HTTPS
 
 - Certificat autosigné importé avec terraform tls, puis retrouvé par Terraform avec la source de données `aws_acm_certificate`.
 - Listener 443 vers le target group ; listener 80 en redirection 301.
@@ -62,3 +55,11 @@ GitHub : PR -> fmt, validate, plan en commentaire
 - Limites : avertissement du navigateur (`curl -k` pour tester) ; trafic ALB vers instances en HTTP.
 - Écarté : certificat public ACM, faute de nom de domaine.
 - Repli si ACM est refusé : HTTP seul sur le port 80.
+
+
+## Complément hors barème : administration sans SSH
+
+- Via ansible et le connecteur SSM aux instances d'un environnement
+- Aucun `aws_key_pair`, aucune clé, aucun port 22.
+- Prérequis : agent SSM présent dans l'AMI, droits SSM du `LabInstanceProfile`, accès sortant des instances.
+- Écartés : SSH et bastion (port ouvert, clés à gérer).
