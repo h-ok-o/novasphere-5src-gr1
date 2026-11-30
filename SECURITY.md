@@ -43,7 +43,7 @@ La variable `certificate_version` est le signal explicite de renouvellement de l
 
 ### Configuration réellement utilisée dans le Learner Lab
 
-Les deux environnements utilisent par défaut `LabInstanceProfile` (`instance_profile_name` dans leurs variables). Le profil précréé est partagé et ne permet pas de démontrer le moindre privilège entre dev et prod. Une instance de dev peut potentiellement accéder à des paramètres de prod si le rôle associé au profil possède cette permission.
+Les deux environnements utilisent par défaut `LabInstanceProfile` (`instance_profile_name` dans leurs variables). Le profil précréé est partagé et ne permet pas de démontrer le moindre privilège entre dev et prod. Une instance de dev peut potentiellement accéder à des paramètres de prod si le rôle associé au profil possède cette permission. Idéalement dans un vrai contexte une InstanceProfile doit être créé pour chaque environnements dev et prod dans le but de bien distinguer les accès sur chaque instances.
 
 La configuration Ansible utilise le profil de l'instance pour lire le paramètre SSM ; le contrôleur Ansible utilise, lui, les identifiants temporaires AWS du lab pour découvrir les instances et établir la connexion SSM.
 
@@ -92,6 +92,8 @@ Les workflows utilisent les secrets du dépôt :
 - `AWS_ACCESS_KEY_ID`
 - `AWS_SECRET_ACCESS_KEY`
 - `AWS_SESSION_TOKEN`
+- `ANSIBLE_AWS_SSM_BUCKET_NAME`
+- `DB_PASSWORD`
 
 Ils sont fournis par AWS Learner Lab et doivent être renouvelés après chaque `Start Lab`. Les workflows utilisent `vars.AWS_REGION` pour sélectionner la région.
 
@@ -111,7 +113,6 @@ Les workflows transmettent également `TF_VAR_admin_cidr` et, dans le workflow d
 
 Les points suivants sont des vérifications opérationnelles à effectuer ; ils ne sont pas considérés comme des preuves déjà obtenues :
 
-- [ ] Confirmer que le secret applicatif est absent du dépôt et de l'historique Git.
 - [ ] Vérifier que la valeur de `db_password` n'apparaît pas dans `terraform state pull`.
 - [ ] Vérifier qu'aucune valeur sensible n'est présente dans les plans ou les logs GitHub Actions.
 - [ ] Vérifier que le paramètre `/novasphere/<env>/db_password` existe en `SecureString`.
@@ -134,4 +135,3 @@ Ne jamais afficher le secret en clair pour effectuer ces contrôles. Éviter les
 - Ansible utilise des inventaires dynamiques YAML et une connexion SSM.
 - Les workflows utilisent les identifiants temporaires du Learner Lab, pas OIDC.
 - Les jobs PR, drift et destroy ont un problème d'accès aux secrets d'environnement, et la CI ne transmet pas le compteur de version du secret.
-- Le fichier `.checkov.yaml`, les scripts `scripts/set-db-password.sh` et `scripts/ci-secrets.sh`, ainsi que les résultats de scan Checkov évoqués dans l'ancienne documentation ne sont pas présents dans l'archive examinée.
