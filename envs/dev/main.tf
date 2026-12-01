@@ -1,4 +1,5 @@
 # AMI Amazon Linux 2023 standard (la variante "minimal" n'a pas l'agent SSM).
+# TEST
 data "aws_ami" "al2023" {
   most_recent = true
   owners      = ["amazon"]
