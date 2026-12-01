@@ -1,3 +1,4 @@
+# backend configuration
 terraform {
   backend "s3" {
     bucket       = "novasphere-tfstate-jul"
